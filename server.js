@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import ytdl from '@distube/ytdl-core';
 
 const app = express();
 app.use(cors());
@@ -78,33 +79,62 @@ app.get('/api/yt/search', async (req, res) => {
 
 // =====================================================
 // GET /api/yt/stream/:id
+// Try youtubei.js → fallback @distube/ytdl-core
 // =====================================================
 app.get('/api/yt/stream/:id', async (req, res) => {
+  const { id } = req.params;
+
+  // Try 1: youtubei.js
   try {
-    const { id } = req.params;
     const y = await getYT();
     const info = await y.getInfo(id);
-
     const formats = info.streaming_data?.adaptive_formats || [];
     const audio = formats
       .filter(f => f.mime_type?.startsWith('audio/') && f.url)
       .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
 
-    if (!audio) return res.status(404).json({ error: 'No audio stream found' });
-
-    res.json({
-      id,
-      streamUrl: audio.url,
-      mimeType: audio.mime_type,
-      bitrate: audio.bitrate,
-      title: info.basic_info?.title,
-      artist: info.basic_info?.author,
-      duration: info.basic_info?.duration,
-      thumbnail: info.basic_info?.thumbnail?.[0]?.url
-    });
+    if (audio?.url) {
+      return res.json({
+        id,
+        streamUrl: audio.url,
+        mimeType: audio.mime_type,
+        bitrate: audio.bitrate,
+        source: 'youtubei',
+        title: info.basic_info?.title,
+        artist: info.basic_info?.author,
+        duration: info.basic_info?.duration,
+        thumbnail: info.basic_info?.thumbnail?.[0]?.url
+      });
+    }
   } catch (e) {
-    console.error('Stream error:', e);
-    res.status(500).json({ error: e.message });
+    console.log('youtubei.js failed:', e.message);
+  }
+
+  // Try 2: @distube/ytdl-core
+  try {
+    const info = await ytdl.getInfo(`https://www.youtube.com/watch?v=${id}`);
+    const audioFormats = info.formats
+      .filter(f => f.hasAudio && !f.hasVideo)
+      .sort((a, b) => (b.audioBitrate || 0) - (a.audioBitrate || 0));
+
+    const audio = audioFormats[0];
+    if (audio?.url) {
+      return res.json({
+        id,
+        streamUrl: audio.url,
+        mimeType: audio.mimeType,
+        bitrate: audio.audioBitrate,
+        source: 'ytdl-core',
+        title: info.videoDetails?.title,
+        artist: info.videoDetails?.author?.name,
+        duration: parseInt(info.videoDetails?.lengthSeconds || '0', 10),
+        thumbnail: info.videoDetails?.thumbnails?.[0]?.url
+      });
+    }
+    return res.status(404).json({ error: 'No audio stream found' });
+  } catch (e) {
+    console.error('ytdl-core failed:', e.message);
+    return res.status(500).json({ error: e.message });
   }
 });
 
