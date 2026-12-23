@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import youtubedl from 'youtube-dl-exec';
+import YTDlpWrap from 'yt-dlp-wrap';
 
 const app = express();
 app.use(cors());
@@ -49,12 +49,22 @@ const getYT = async () => {
 };
 
 // =====================================================
-// Sleep helper
+// yt-dlp setup
 // =====================================================
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const ytDlp = new YTDlpWrap('/opt/render/project/src/yt-dlp');
+
+// Download yt-dlp binary on startup if it doesn't exist
+(async () => {
+  try {
+    await YTDlpWrap.downloadFromGithub('/opt/render/project/src/yt-dlp');
+    console.log('yt-dlp binary ready');
+  } catch (e) {
+    console.log('yt-dlp download failed:', e.message);
+  }
+})();
 
 // =====================================================
-// GET /api/yt/search?q=...&limit=20
+// GET /api/yt/search
 // =====================================================
 app.get('/api/yt/search', async (req, res) => {
   try {
@@ -90,26 +100,27 @@ app.get('/api/yt/stream/:id', async (req, res) => {
   const { id } = req.params;
   const videoUrl = `https://www.youtube.com/watch?v=${id}`;
 
-  // Try 1: yt-dlp (yt-dlp-exec) — most stable
+  // Try 1: yt-dlp
   try {
     console.log('Trying yt-dlp for', id);
-    const output = await youtubedl(videoUrl, {
-      dumpSingleJson: true,
-      noWarnings: true,
-      noCallHome: true,
-      noCheckCertificates: true,
-      preferFreeFormats: true,
-      youtubeSkipDashManifest: true,
-      format: 'bestaudio/best',
-      cookies: process.env.YT_COOKIES_FILE || undefined
-    });
+    const output = await ytDlp.execPromise([
+      videoUrl,
+      '--dump-single-json',
+      '--no-warnings',
+      '--no-call-home',
+      '--no-check-certificates',
+      '--prefer-free-formats',
+      '--skip-download',
+      '-f', 'bestaudio/best'
+    ]);
 
-    const formats = output.formats || [];
+    const data = JSON.parse(output);
+    const formats = data.formats || [];
     const audio = formats
       .filter(f => f.acodec !== 'none' && f.vcodec === 'none' && f.url)
       .sort((a, b) => (b.abr || 0) - (a.abr || 0))[0];
 
-    const streamUrl = audio?.url || output.url;
+    const streamUrl = audio?.url || data.url;
     if (streamUrl) {
       return res.json({
         id,
@@ -117,17 +128,17 @@ app.get('/api/yt/stream/:id', async (req, res) => {
         mimeType: audio?.ext ? `audio/${audio.ext}` : 'audio/mp4',
         bitrate: audio?.abr,
         source: 'yt-dlp',
-        title: output.title,
-        artist: output.uploader,
-        duration: output.duration,
-        thumbnail: output.thumbnail
+        title: data.title,
+        artist: data.uploader,
+        duration: data.duration,
+        thumbnail: data.thumbnail
       });
     }
   } catch (e) {
     console.log('yt-dlp failed:', e.message);
   }
 
-  // Try 2: youtubei.js fallback
+  // Try 2: youtubei.js
   try {
     console.log('Trying youtubei.js for', id);
     const y = await getYT();
