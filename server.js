@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import youtubedl from 'youtube-dl-exec';
 
 const app = express();
 app.use(cors());
@@ -48,6 +49,11 @@ const getYT = async () => {
 };
 
 // =====================================================
+// Sleep helper
+// =====================================================
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// =====================================================
 // GET /api/yt/search?q=...&limit=20
 // =====================================================
 app.get('/api/yt/search', async (req, res) => {
@@ -78,13 +84,52 @@ app.get('/api/yt/search', async (req, res) => {
 
 // =====================================================
 // GET /api/yt/stream/:id
-// Try youtubei.js → fallback @distube/ytdl-core (CJS dynamic import)
+// Primary: yt-dlp → Fallback: youtubei.js
 // =====================================================
 app.get('/api/yt/stream/:id', async (req, res) => {
   const { id } = req.params;
+  const videoUrl = `https://www.youtube.com/watch?v=${id}`;
 
-  // Try 1: youtubei.js
+  // Try 1: yt-dlp (yt-dlp-exec) — most stable
   try {
+    console.log('Trying yt-dlp for', id);
+    const output = await youtubedl(videoUrl, {
+      dumpSingleJson: true,
+      noWarnings: true,
+      noCallHome: true,
+      noCheckCertificates: true,
+      preferFreeFormats: true,
+      youtubeSkipDashManifest: true,
+      format: 'bestaudio/best',
+      cookies: process.env.YT_COOKIES_FILE || undefined
+    });
+
+    const formats = output.formats || [];
+    const audio = formats
+      .filter(f => f.acodec !== 'none' && f.vcodec === 'none' && f.url)
+      .sort((a, b) => (b.abr || 0) - (a.abr || 0))[0];
+
+    const streamUrl = audio?.url || output.url;
+    if (streamUrl) {
+      return res.json({
+        id,
+        streamUrl,
+        mimeType: audio?.ext ? `audio/${audio.ext}` : 'audio/mp4',
+        bitrate: audio?.abr,
+        source: 'yt-dlp',
+        title: output.title,
+        artist: output.uploader,
+        duration: output.duration,
+        thumbnail: output.thumbnail
+      });
+    }
+  } catch (e) {
+    console.log('yt-dlp failed:', e.message);
+  }
+
+  // Try 2: youtubei.js fallback
+  try {
+    console.log('Trying youtubei.js for', id);
     const y = await getYT();
     const info = await y.getInfo(id);
     const formats = info.streaming_data?.adaptive_formats || [];
@@ -106,37 +151,12 @@ app.get('/api/yt/stream/:id', async (req, res) => {
       });
     }
   } catch (e) {
-    console.log('youtubei.js failed:', e.message);
+    console.log('youtubei.js fallback failed:', e.message);
   }
 
-  // Try 2: @distube/ytdl-core (CJS dynamic import)
-  try {
-    const ytdlModule = await import('@distube/ytdl-core');
-    const ytdl = ytdlModule.default || ytdlModule;
-    const info = await ytdl.getInfo(`https://www.youtube.com/watch?v=${id}`);
-    const audioFormats = info.formats
-      .filter(f => f.hasAudio && !f.hasVideo)
-      .sort((a, b) => (b.audioBitrate || 0) - (a.audioBitrate || 0));
-
-    const audio = audioFormats[0];
-    if (audio?.url) {
-      return res.json({
-        id,
-        streamUrl: audio.url,
-        mimeType: audio.mimeType,
-        bitrate: audio.audioBitrate,
-        source: 'ytdl-core',
-        title: info.videoDetails?.title,
-        artist: info.videoDetails?.author?.name,
-        duration: parseInt(info.videoDetails?.lengthSeconds || '0', 10),
-        thumbnail: info.videoDetails?.thumbnails?.[0]?.url
-      });
-    }
-    return res.status(404).json({ error: 'No audio stream found' });
-  } catch (e) {
-    console.error('ytdl-core failed:', e.message);
-    return res.status(500).json({ error: e.message });
-  }
+  return res.status(500).json({
+    error: 'All stream providers failed. Try again in a minute.'
+  });
 });
 
 // =====================================================
