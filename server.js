@@ -1,5 +1,5 @@
-const express = require('express');
-const cors = require('cors');
+import express from 'express';
+import cors from 'cors';
 
 const app = express();
 app.use(cors());
@@ -10,7 +10,6 @@ app.use(express.json());
 // =====================================================
 const parseNetscapeCookies = (text) => {
   if (!text) return '';
-  // Already a Cookie header (has "=" and ";" but no tabs)
   if (!text.includes('\t') && text.includes('=')) {
     return text.trim();
   }
@@ -29,7 +28,7 @@ const parseNetscapeCookies = (text) => {
 };
 
 // =====================================================
-// YouTube client (youtubei.js — dynamic ESM import)
+// YouTube client (youtubei.js — ESM import)
 // =====================================================
 let yt = null;
 const getYT = async () => {
