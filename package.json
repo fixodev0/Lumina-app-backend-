@@ -2,9 +2,13 @@
   "name": "lumina-yt-backend",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "main": "worker.js",
   "scripts": {
     "deploy": "wrangler deploy"
+  },
+  "dependencies": {
+    "youtubei.js": "^18.3.0"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
