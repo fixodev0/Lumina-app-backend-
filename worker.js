@@ -3,12 +3,14 @@ const PIPED_INSTANCES = [
   'https://pipedapi.adminforge.de',
   'https://api.piped.yt',
   'https://pipedapi.leptons.xyz',
-  'https://piped-api.codespace.cz'
+  'https://piped-api.codespace.cz',
+  'https://pipedapi.darkness.services'
 ];
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
   'Content-Type': 'application/json'
 };
 
