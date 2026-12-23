@@ -1,6 +1,6 @@
-const express = require('express');
-const cors = require('cors');
-const { Innertube } = require('youtubei.js');
+import express from 'express';
+import cors from 'cors';
+import { Innertube } from 'youtubei.js';
 
 const app = express();
 app.use(cors());
