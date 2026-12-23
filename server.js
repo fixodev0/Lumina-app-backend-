@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import ytdl from '@distube/ytdl-core';
+import * as ytdl from '@distube/ytdl-core';
 
 const app = express();
 app.use(cors());
