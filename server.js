@@ -1,6 +1,5 @@
 import express from 'express';
 import cors from 'cors';
-import * as ytdl from '@distube/ytdl-core';
 
 const app = express();
 app.use(cors());
@@ -79,7 +78,7 @@ app.get('/api/yt/search', async (req, res) => {
 
 // =====================================================
 // GET /api/yt/stream/:id
-// Try youtubei.js → fallback @distube/ytdl-core
+// Try youtubei.js → fallback @distube/ytdl-core (CJS dynamic import)
 // =====================================================
 app.get('/api/yt/stream/:id', async (req, res) => {
   const { id } = req.params;
@@ -110,8 +109,10 @@ app.get('/api/yt/stream/:id', async (req, res) => {
     console.log('youtubei.js failed:', e.message);
   }
 
-  // Try 2: @distube/ytdl-core
+  // Try 2: @distube/ytdl-core (CJS dynamic import)
   try {
+    const ytdlModule = await import('@distube/ytdl-core');
+    const ytdl = ytdlModule.default || ytdlModule;
     const info = await ytdl.getInfo(`https://www.youtube.com/watch?v=${id}`);
     const audioFormats = info.formats
       .filter(f => f.hasAudio && !f.hasVideo)
