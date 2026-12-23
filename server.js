@@ -5,7 +5,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Parse Netscape cookies.txt → single-line Cookie header
+// Parse Netscape cookies.txt
 const parseNetscapeCookies = (text) => {
   if (!text) return '';
   if (!text.includes('\t') && text.includes('=')) return text.trim();
@@ -24,11 +24,7 @@ const getYT = async () => {
     const { Innertube } = await import('youtubei.js');
     const cookieHeader = parseNetscapeCookies(process.env.YT_COOKIES || '');
     console.log('Cookie header length:', cookieHeader.length);
-    yt = await Innertube.create({
-      lang: 'en',
-      location: 'US',
-      cookie: cookieHeader
-    });
+    yt = await Innertube.create({ lang: 'en', location: 'US', cookie: cookieHeader });
     console.log('YouTube client ready');
   }
   return yt;
@@ -59,67 +55,64 @@ app.get('/api/yt/search', async (req, res) => {
   }
 });
 
-// Stream — youtubei.js 18.x style
+// Stream — youtubei.js 18.x → fallback @distube/ytdl-core
 app.get('/api/yt/stream/:id', async (req, res) => {
   const { id } = req.params;
+  const videoUrl = `https://www.youtube.com/watch?v=${id}`;
+
+  // Try 1: youtubei.js 18.x
   try {
     const y = await getYT();
     const info = await y.getBasicInfo(id);
-
-    // New API: info.streaming_data.adaptive_formats
     const formats = info.streaming_data?.adaptive_formats || [];
     const audio = formats
       .filter(f => f.mime_type?.startsWith('audio/'))
       .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
 
-    if (!audio) {
-      return res.status(404).json({ error: 'No audio stream found' });
+    if (audio) {
+      let url = audio.url;
+      if (!url && typeof audio.url === 'function') url = audio.url();
+      if (!url && audio.signature_cipher) url = info.decipher(audio.signature_cipher);
+      if (url) {
+        return res.json({
+          id, streamUrl: url, mimeType: audio.mime_type, bitrate: audio.bitrate, source: 'youtubei-18'
+        });
+      }
     }
-
-    // 18.x වල url() method එකෙන් stream URL එක ගන්න
-    let url = audio.url;
-    if (!url && typeof audio.url === 'function') {
-      url = audio.url();
-    }
-
-    // 18.x වල decipher කරන්න ඕන
-    if (!url && audio.signature_cipher) {
-      url = info.decipher(audio.signature_cipher);
-    }
-
-    if (url) {
-      return res.json({
-        id,
-        streamUrl: url,
-        mimeType: audio.mime_type,
-        bitrate: audio.bitrate,
-        source: 'youtubei-18'
-      });
-    }
-
-    // Fallback: chooseFormat
-    const format = await info.chooseFormat({ type: 'audio', quality: 'best' });
-    if (format?.url) {
-      return res.json({
-        id,
-        streamUrl: format.url,
-        mimeType: format.mime_type,
-        bitrate: format.bitrate,
-        source: 'youtubei-18-choose'
-      });
-    }
-
-    res.status(404).json({ error: 'Could not resolve audio URL' });
   } catch (e) {
-    console.error('Stream error:', e);
-    res.status(500).json({ error: e.message });
+    console.log('youtubei-18 failed:', e.message);
+  }
+
+  // Try 2: @distube/ytdl-core (dynamic import)
+  try {
+    const ytdl = await import('@distube/ytdl-core');
+    const lib = ytdl.default || ytdl;
+    const info = await lib.getInfo(videoUrl);
+    const audioFormats = info.formats
+      .filter(f => f.hasAudio && !f.hasVideo)
+      .sort((a, b) => (b.audioBitrate || 0) - (a.audioBitrate || 0));
+    const audio = audioFormats[0];
+    if (audio?.url) {
+      return res.json({
+        id,
+        streamUrl: audio.url,
+        mimeType: audio.mimeType,
+        bitrate: audio.audioBitrate,
+        source: 'ytdl-core',
+        title: info.videoDetails?.title,
+        artist: info.videoDetails?.author?.name,
+        duration: parseInt(info.videoDetails?.lengthSeconds || '0', 10),
+        thumbnail: info.videoDetails?.thumbnails?.[0]?.url
+      });
+    }
+    return res.status(404).json({ error: 'No audio stream found' });
+  } catch (e) {
+    console.error('ytdl-core failed:', e.message);
+    return res.status(500).json({ error: `All methods failed: ${e.message}` });
   }
 });
 
-app.get('/', (req, res) => res.json({
-  status: 'Lumina YouTube Backend running',
-  by: 'Fixo Dev'
-}));
+app.get('/', (req, res) => res.json({ status: 'Lumina YouTube Backend running', by: 'Fixo Dev' }));
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`🎵 Lumina YT Backend on port ${PORT}`));
