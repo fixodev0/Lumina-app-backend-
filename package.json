@@ -4,13 +4,13 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "postinstall": "npx youtube-dl-exec --version"
+    "postinstall": "node -e \"const {YTDlpWrap}=require('yt-dlp-wrap').default;YTDlpWrap.downloadFromGithub().catch(e=>console.log('yt-dlp download skipped:',e.message))\""
   },
   "dependencies": {
     "express": "^4.18.2",
     "cors": "^2.8.5",
     "youtubei.js": "^10.0.0",
-    "youtube-dl-exec": "^3.0.10"
+    "yt-dlp-wrap": "^2.3.12"
   },
   "engines": {
     "node": ">=20.0.0 <22.0.0"
