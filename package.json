@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.js"
+    "postinstall": "npx youtube-dl-exec --version"
   },
   "dependencies": {
     "express": "^5.3.0",
