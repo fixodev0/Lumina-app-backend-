@@ -22,7 +22,6 @@ export default {
     const q = url.searchParams.get('q');
     const id = url.searchParams.get('id');
 
-    // SEARCH
     if (q) {
       for (const base of PIPED_INSTANCES) {
         try {
@@ -53,7 +52,6 @@ export default {
       return new Response(JSON.stringify({ results: [] }), { headers: CORS });
     }
 
-    // STREAM
     if (id) {
       for (const base of PIPED_INSTANCES) {
         try {
