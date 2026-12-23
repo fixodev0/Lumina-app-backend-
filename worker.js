@@ -1,11 +1,4 @@
-const PIPED_INSTANCES = [
-  'https://pipedapi.kavin.rocks',
-  'https://pipedapi.adminforge.de',
-  'https://api.piped.yt',
-  'https://pipedapi.leptons.xyz',
-  'https://piped-api.codespace.cz',
-  'https://pipedapi.darkness.services'
-];
+import { Innertube } from 'youtubei.js/cf-worker';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -14,72 +7,107 @@ const CORS = {
   'Content-Type': 'application/json'
 };
 
+// Parse Netscape cookies.txt → single-line Cookie header
+const parseNetscapeCookies = (text) => {
+  if (!text) return '';
+  if (!text.includes('\t') && text.includes('=')) return text.trim();
+  return text
+    .split(/\r?\n/)
+    .filter(line => line && !line.startsWith('#') && !line.startsWith('//'))
+    .map(line => {
+      const p = line.split('\t');
+      return p.length >= 7 ? `${p[5]}=${p[6]}` : null;
+    })
+    .filter(Boolean)
+    .join('; ');
+};
+
+let yt = null;
+const getYT = async (env) => {
+  if (!yt) {
+    const raw = env?.YT_COOKIES || '';
+    const cookie = parseNetscapeCookies(raw);
+    console.log('Cookie header length:', cookie.length);
+    yt = await Innertube.create({
+      lang: 'en',
+      location: 'US',
+      cookie: cookie
+    });
+    console.log('YouTube client ready');
+  }
+  return yt;
+};
+
 export default {
-  async fetch(request) {
+  async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
 
     const q = url.searchParams.get('q');
     const id = url.searchParams.get('id');
 
-    if (q) {
-      for (const base of PIPED_INSTANCES) {
-        try {
-          const r = await fetch(`${base}/search?q=${encodeURIComponent(q)}&filter=videos`, {
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-          });
-          if (!r.ok) continue;
-          const j = await r.json();
-          const results = (j.items || [])
-            .filter(v => v.url && v.type !== 'channel')
-            .slice(0, 20)
-            .map(v => {
-              const vid = v.url.split('=')[1] || v.url.split('/').pop();
-              return {
-                id: vid,
-                title: v.title || '',
-                artist: v.uploaderName || 'YouTube',
-                duration: v.duration || 0,
-                cover: v.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-                source: 'youtube'
-              };
-            }).filter(v => v.id);
-          if (results.length) {
-            return new Response(JSON.stringify({ results, provider: base }), { headers: CORS });
-          }
-        } catch (e) { continue; }
-      }
-      return new Response(JSON.stringify({ results: [] }), { headers: CORS });
-    }
+    try {
+      const y = await getYT(env);
 
-    if (id) {
-      for (const base of PIPED_INSTANCES) {
-        try {
-          const r = await fetch(`${base}/streams/${id}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0' }
-          });
-          if (!r.ok) continue;
-          const j = await r.json();
-          const audios = (j.audioStreams || []).filter(a => a.url);
-          audios.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
-          if (audios[0]?.url) {
-            return new Response(JSON.stringify({
-              id,
-              streamUrl: audios[0].url,
-              mimeType: audios[0].mimeType || 'audio/mp4',
-              bitrate: audios[0].bitrate,
-              source: 'cloudflare-piped'
-            }), { headers: CORS });
-          }
-        } catch (e) { continue; }
+      // ===== SEARCH =====
+      if (q) {
+        const results = await y.search(q, { type: 'video' });
+        const videos = (results.videos || [])
+          .filter(v => v.type === 'Video' && v.id)
+          .slice(0, 20)
+          .map(v => ({
+            id: v.id,
+            title: v.title?.toString?.() || '',
+            artist: v.author?.name || 'YouTube',
+            duration: v.duration?.seconds || 0,
+            cover: v.thumbnails?.[v.thumbnails.length - 1]?.url || `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`,
+            source: 'youtube'
+          }));
+        return new Response(JSON.stringify({ results: videos }), { headers: CORS });
       }
-      return new Response(JSON.stringify({ error: 'No stream found' }), { status: 500, headers: CORS });
-    }
 
-    return new Response(JSON.stringify({
-      status: 'Lumina Cloudflare Worker running',
-      by: 'Fixo Dev',
-      endpoints: { search: '/?q=sinhala+rap', stream: '/?id=VIDEO_ID' }
-    }), { headers: CORS });
+      // ===== STREAM =====
+      if (id) {
+        const info = await y.getBasicInfo(id);
+        const formats = info.streaming_data?.adaptive_formats || [];
+        const audio = formats
+          .filter(f => f.mime_type?.startsWith('audio/'))
+          .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+
+        if (!audio) {
+          return new Response(JSON.stringify({ error: 'No audio stream found' }), { status: 404, headers: CORS });
+        }
+
+        let streamUrl = audio.url;
+        if (!streamUrl && typeof audio.url === 'function') streamUrl = audio.url();
+        if (!streamUrl && audio.signature_cipher) {
+          try { streamUrl = info.decipher(audio.signature_cipher); } catch {}
+        }
+        if (!streamUrl) {
+          return new Response(JSON.stringify({ error: 'Could not resolve audio URL' }), { status: 500, headers: CORS });
+        }
+
+        return new Response(JSON.stringify({
+          id,
+          streamUrl,
+          mimeType: audio.mime_type,
+          bitrate: audio.bitrate,
+          source: 'cf-youtubei'
+        }), { headers: CORS });
+      }
+
+      return new Response(JSON.stringify({
+        status: 'Lumina Cloudflare Worker running',
+        by: 'Fixo Dev',
+        endpoints: { search: '/?q=sinhala+rap', stream: '/?id=VIDEO_ID' }
+      }), { headers: CORS });
+
+    } catch (e) {
+      console.error('Error:', e);
+      return new Response(JSON.stringify({ error: e.message, stack: e.stack }), {
+        status: 500,
+        headers: CORS
+      });
+    }
   }
 };
