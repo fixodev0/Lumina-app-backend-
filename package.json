@@ -1,18 +1,12 @@
 {
   "name": "lumina-yt-backend",
   "version": "1.0.0",
-  "type": "module",
-  "main": "server.js",
+  "private": true,
+  "main": "worker.js",
   "scripts": {
-    "start": "node server.js"
+    "deploy": "wrangler deploy"
   },
-  "dependencies": {
-    "express": "^4.18.2",
-    "cors": "^2.8.5",
-    "youtubei.js": "^18.3.0",
-    "@distube/ytdl-core": "4.16.4"
-  },
-  "engines": {
-    "node": "22.x"
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }
